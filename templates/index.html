@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Service de synthèse vocale Voxtral TTS">
+    <title>Voxtral TTS - Synthèse vocale</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <header>
+        <div class="header-content">
+            <div class="logo">Voxtral TTS</div>
+            <span class="tagline">Synthèse vocale française</span>
+        </div>
+    </header>
+
+    <main>
+        <div class="card">
+            <div class="card-title">Synthèse vocale</div>
+            
+            <div class="info-box">
+                <p>
+                    Entrez votre texte en français ci-dessous. La voix 
+                    <strong>française féminine</strong> sera utilisée automatiquement.
+                </p>
+            </div>
+
+            <div class="form-group">
+                <label for="text-input">Texte à synthétiser</label>
+                <textarea 
+                    id="text-input" 
+                    placeholder="Écrivez votre texte ici..."
+                    maxlength="2000"
+                    aria-label="Texte à synthétiser"
+                ></textarea>
+                <div class="char-count" id="char-count">0 / 2000 caractères</div>
+            </div>
+
+            <div class="button-group">
+                <button 
+                    id="submit-btn" 
+                    class="btn btn-primary"
+                    type="button"
+                >
+                    <span id="btn-text">🎙️ Générer l'audio</span>
+                </button>
+                
+                <button 
+                    id="clear-btn" 
+                    class="btn btn-secondary"
+                    type="button"
+                >
+                    Effacer
+                </button>
+            </div>
+
+            <div id="status-indicator" class="status-indicator hidden">
+                <span class="status-icon" id="status-icon"></span>
+                <span id="status-text">Prêt</span>
+            </div>
+
+            <div id="error-container" class="error-message hidden" role="alert">
+                <strong>Erreur :</strong> <span id="error-text"></span>
+            </div>
+
+            <div id="results" class="results hidden">
+                <div class="result-item">
+                    <div class="result-label">Durée de génération</div>
+                    <div class="result-value" id="processing-time">-</div>
+                </div>
+                
+                <div class="download-section">
+                    <a id="download-link" href="#" class="btn btn-download" download>
+                        📥 Télécharger le fichier audio
+                    </a>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2 class="card-title">À propos</h2>
+            <div class="info-box">
+                <p>
+                    Ce service utilise <strong>voxtral-tts.c</strong>, un moteur de synthèse vocale 
+                    développé par Mistral AI. La voix utilisée est <strong>française féminine</strong>.
+                </p>
+            </div>
+            <p style="color: var(--text-secondary); font-size: 0.9rem;">
+                <strong>Limites :</strong> 2000 caractères maximum, jusqu'à 2 jobs simultanés.
+                Les fichiers sont conservés 24 heures.
+            </p>
+        </div>
+    </main>
+
+    <footer>
+        <p>Service Voxtral TTS - Déployé sur RTX 5090</p>
+    </footer>
+
+    <script>
+        // Configuration
+        const API_BASE = '';
+        const MAX_CHARS = 2000;
+        
+        // Éléments DOM
+        const textInput = document.getElementById('text-input');
+        const charCount = document.getElementById('char-count');
+        const submitBtn = document.getElementById('submit-btn');
+        const clearBtn = document.getElementById('clear-btn');
+        const statusIndicator = document.getElementById('status-indicator');
+        const statusIcon = document.getElementById('status-icon');
+        const statusText = document.getElementById('status-text');
+        const results = document.getElementById('results');
+        const processingTimeEl = document.getElementById('processing-time');
+        const downloadLink = document.getElementById('download-link');
+        const errorContainer = document.getElementById('error-container');
+        const errorText = document.getElementById('error-text');
+        
+        let currentJobId = null;
+        let pollInterval = null;
+        
+        // Mise à jour du compteur de caractères
+        textInput.addEventListener('input', () => {
+            const length = textInput.value.length;
+            charCount.textContent = `${length} / ${MAX_CHARS} caractères`;
+            
+            if (length > MAX_CHARS * 0.9) {
+                charCount.classList.add('warning');
+            } else {
+                charCount.classList.remove('warning');
+            }
+        });
+        
+        // Bouton Effacer
+        clearBtn.addEventListener('click', () => {
+            textInput.value = '';
+            charCount.textContent = `0 / ${MAX_CHARS} caractères`;
+            charCount.classList.remove('warning');
+            hideResults();
+            hideError();
+        });
+        
+        // Soumission du formulaire
+        submitBtn.addEventListener('click', async () => {
+            const text = textInput.value.trim();
+            
+            if (!text) {
+                showError('Veuillez entrer du texte');
+                return;
+            }
+            
+            if (text.length > MAX_CHARS) {
+                showError(`Texte trop long (maximum ${MAX_CHARS} caractères)`);
+                return;
+            }
+            
+            await submitJob(text);
+        });
+        
+        async function submitJob(text) {
+            try {
+                setLoading(true);
+                hideError();
+                hideResults();
+                showStatus('pending', 'Soumission du job...');
+                
+                const response = await fetch(`${API_BASE}/api/tts`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text })
+                });
+                
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Erreur lors de la soumission');
+                }
+                
+                const data = await response.json();
+                currentJobId = data.job_id;
+                
+                showStatus('pending', 'En attente de traitement...');
+                
+                // Démarrage du polling
+                startPolling(currentJobId);
+                
+            } catch (err) {
+                setLoading(false);
+                showError(err.message);
+                hideStatus();
+            }
+        }
+        
+        function startPolling(jobId) {
+            if (pollInterval) {
+                clearInterval(pollInterval);
+            }
+            
+            // Polling toutes les 2 secondes
+            pollInterval = setInterval(() => checkJobStatus(jobId), 2000);
+            
+            // Premier check immédiat
+            checkJobStatus(jobId);
+        }
+        
+        async function checkJobStatus(jobId) {
+            try {
+                const response = await fetch(`${API_BASE}/api/jobs/${jobId}`);
+                
+                if (!response.ok) {
+                    throw new Error('Impossible de récupérer le statut');
+                }
+                
+                const job = await response.json();
+                
+                switch (job.status) {
+                    case 'pending':
+                        showStatus('pending', 'En attente...');
+                        break;
+                        
+                    case 'processing':
+                        showStatus('processing', 'Génération en cours...');
+                        break;
+                        
+                    case 'completed':
+                        stopPolling();
+                        setLoading(false);
+                        showStatus('completed', 'Génération terminée ✓');
+                        showResults(job.processing_time_seconds, jobId);
+                        break;
+                        
+                    case 'error':
+                        stopPolling();
+                        setLoading(false);
+                        showStatus('error', 'Erreur lors de la génération');
+                        showError(job.error_message || 'Une erreur est survenue');
+                        break;
+                }
+                
+            } catch (err) {
+                console.error('Erreur polling:', err);
+            }
+        }
+        
+        function stopPolling() {
+            if (pollInterval) {
+                clearInterval(pollInterval);
+                pollInterval = null;
+            }
+        }
+        
+        function setLoading(loading) {
+            submitBtn.disabled = loading;
+            textInput.disabled = loading;
+            const btnText = document.getElementById('btn-text');
+            btnText.textContent = loading ? '⏳ Génération...' : '🎙️ Générer l\'audio';
+        }
+        
+        function showStatus(type, text) {
+            let statusClass = '';
+            statusIcon.textContent = '';
+            
+            switch (type) {
+                case 'pending':
+                    statusClass = 'status-pending';
+                    statusIcon.className = '';
+                    statusIcon.textContent = '⏳';
+                    break;
+                case 'processing':
+                    statusClass = 'status-processing';
+                    statusIcon.className = 'spinner';
+                    break;
+                case 'completed':
+                    statusClass = 'status-completed';
+                    statusIcon.className = '';
+                    statusIcon.textContent = '✓';
+                    break;
+                case 'error':
+                    statusClass = 'status-error';
+                    statusIcon.className = '';
+                    statusIcon.textContent = '✗';
+                    break;
+                default:
+                    statusClass = '';
+            }
+            
+            statusIndicator.className = `status-indicator ${statusClass}`;
+            statusText.textContent = text;
+            statusIndicator.classList.remove('hidden');
+        }
+        
+        function hideStatus() {
+            statusIndicator.classList.add('hidden');
+        }
+        
+        function showResults(processingTime, jobId) {
+            processingTimeEl.textContent = `${processingTime.toFixed(1)} secondes`;
+            downloadLink.href = `${API_BASE}/api/jobs/${jobId}/download`;
+            results.classList.remove('hidden');
+        }
+        
+        function hideResults() {
+            results.classList.add('hidden');
+            downloadLink.href = '#';
+        }
+        
+        function showError(message) {
+            errorText.textContent = message;
+            errorContainer.classList.remove('hidden');
+        }
+        
+        function hideError() {
+            errorContainer.classList.add('hidden');
+        }
+    </script>
+</body>
+</html>

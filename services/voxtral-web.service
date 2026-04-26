@@ -1,0 +1,44 @@
+[Unit]
+Description=Voxtral Web TTS Service - Synthèse vocale
+Documentation=https://github.com/user/voxtral-web
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/voxtral-web/app
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PYTHONPATH=/opt/voxtral-web/app"
+Environment="VOXTRAL_BINARY=/root/work/voxtral-tts-c/voxtral_tts"
+Environment="VOXTRAL_MODEL_DIR=/root/work/voxtral-tts-c/voxtral-tts-model"
+Environment="VOXTRAL_VOICE=fr_female"
+Environment="VOXTRAL_GPU_MODE=round-robin"
+Environment="VOXTRAL_GPU_DEVICES=0,1"
+
+# Commande de démarrage — adapter le python si pyenv/virtualenv
+ExecStart=python3 -m uvicorn main:app --host 0.0.0.0 --port 6060 --workers 1
+
+# Redémarrage automatique en cas de crash
+Restart=on-failure
+RestartSec=5
+StartLimitInterval=60s
+StartLimitBurst=3
+
+# Gestion des signaux
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# Sécurité
+NoNewPrivileges=false
+ProtectSystem=no
+ProtectHome=no
+
+# Logging vers journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=voxtral-web
+
+[Install]
+WantedBy=multi-user.target
